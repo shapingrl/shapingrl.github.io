@@ -3,12 +3,12 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Shaping RL Post-Training from Human Videos</title>
-<meta name="description" content="Using a few human videos to shape rewards, resets and exploration, so that RL post-training of BC policies needs fewer environment steps.">
+<title>How to Build Resets for Post-Training RL Policies?</title>
+<meta name="description" content="Uniform demo reset banks do not speed up RL post-training of BC policies. Which reset banks and curricula do?">
 <meta name="theme-color" content="#ffffff">
-<meta property="og:title" content="Shaping RL Post-Training from Human Videos">
-<meta property="og:description" content="Can a few human videos replace hand-tuned rewards, resets and exploration in RL post-training?">
-<meta property="og:image" content="media/teaser.jpg">
+<meta property="og:title" content="How to Build Resets for Post-Training RL Policies?">
+<meta property="og:description" content="Uniform demo reset banks do not speed up RL post-training of BC policies. Which reset banks and curricula do?">
+<meta property="og:image" content="media/reset_problem.png">
 <meta name="twitter:card" content="summary_large_image">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -21,64 +21,61 @@
 <!-- ============ HEADER ============ -->
 <header class="head">
   <p class="wip">Work in progress</p>
-  <h1>Shaping RL Post-Training<span class="h1sub">from Human&nbsp;Videos</span></h1>
-  <p class="sub">Can a few videos of a person doing a task make RL post-training sample efficient?</p>
+  <h1>How to Build Resets<span class="h1sub">for Post-Training RL Policies?</span></h1>
   <p class="authors">
     <a href="https://g0kul6.github.io/" target="_blank" rel="noopener">Gokul Kannan Thiruvenkadam</a>
   </p>
   <p class="affil">Johns Hopkins University</p>
-  <nav class="links" aria-label="Project links">
-    <!-- replace href="#" with the real links when they exist -->
-    <a class="btn ghost soon" href="#" data-todo="paper">Paper <span>soon</span></a>
-    <a class="btn" href="#teaser">Video</a>
-    <a class="btn ghost soon" href="#" data-todo="code">Code <span>soon</span></a>
-  </nav>
 </header>
 
-<!-- ============ TEASER + TL;DR ============ -->
-<section id="teaser" class="block">
-  <div class="teaser-wrap">
-    <video class="teaser" data-src="media/teaser.mp4" poster="media/teaser.jpg" loop muted playsinline controls preload="none"></video>
-    <button class="sound-on" type="button" aria-label="Play the video from the start with sound"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9H4z" fill="currentColor"/><path d="M16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>Play with sound</button>
-  </div>
-  <p class="tldr"><b>TL;DR</b> RL post-training can improve any behavior-cloned policy, from small single-task policies to large generalists like π<sub>0</sub> and π<sub>0.5</sub>, but it needs many environment interactions. Today this is sped up by shaping the environment by hand: shaped rewards, chosen reset states, and guided exploration, all tuned per task. We ask whether a few human videos of the task can do this shaping instead. From each video we extract the hand (MANO) and object trajectories and use them to shape rewards, resets and exploration for existing RL methods such as DSRL, OGPO and EXPO-FT.</p>
-</section>
-
-<!-- ============ TASKS ============ -->
-<section id="tasks" class="block">
-  <h2>Four simulated tasks</h2>
-  <p class="lead">Each task has robot demonstrations (Franka FR3) and human-hand demonstrations (MANO). Switch between them to compare; each clip shows four camera views.</p>
-  <div class="tasks" id="taskCards"></div>
-</section>
-
-<!-- ============ APPROACH ============ -->
-<section id="approach" class="block">
-  <h2>Shaping RL from human videos</h2>
-  <p class="lead">RL post-training is usually sped up with three hand-tuned levers. We want to derive all three from a few human videos instead.</p>
-  <div class="levers">
-    <article class="lever" style="--c:var(--rew)"><h3>Rewards</h3><p class="was">Today: dense reward terms designed per task.</p><p>From video: progress along the human hand and object paths.</p></article>
-    <article class="lever" style="--c:var(--res)"><h3>Resets</h3><p class="was">Today: hand-picked start states and how to sample them.</p><p>From video: start states sampled along the demonstration.</p></article>
-    <article class="lever" style="--c:var(--exp)"><h3>Exploration</h3><p class="was">Today: hand-tuned noise and action biases.</p><p>From video: explore near what the human did.</p></article>
-  </div>
-  <div class="extract">
-    <video data-src="media/extract.mp4" poster="media/extract.jpg" muted loop playsinline preload="none" aria-label="Hand and object trajectories tracked in a human demo of Stack Cubes"></video>
-    <p class="note">What we extract from a human video: the hand trajectory (wrist path and MANO finger pose) and the object trajectories. Shown on a Stack Cubes demo. How best to turn each signal into shaping is what we are working on now.</p>
+<!-- ============ THE QUESTION ============ -->
+<section id="question" class="block">
+  <div class="tldr">
+    <p><b>The question.</b> RL post-training starts from a policy that already works some of the time, such as a behavior-cloned (BC) policy. A common trick to speed up RL is to start episodes from states taken from demonstrations, for example sampled uniformly across the phases of the task, as in OmniReset. In our post-training setup this has not helped: with a uniform demo reset bank, the policy usually learns no faster than with the default reset, and often ends lower. So we ask what kind of reset bank, and what kind of curriculum over it, actually speeds up post-training.</p>
+    <p><b>Our hypothesis.</b> Demo states are not the states the BC policy visits on its own. Resetting there makes RL spend its rollouts relearning behavior around those states, often in parts of the task the policy already handles. Post-training should instead practise where the policy is still unsure, around the states where it currently succeeds or fails. That points to a reset bank built from the policy's own (on-policy) rollouts. The exception so far is Stack: the policy rarely gets far on its own there, so the task is hard to explore, and demo resets help a little.</p>
   </div>
 </section>
 
-<!-- ============ BASELINES ============ -->
-<section id="baselines" class="block">
-  <h2>Baselines so far</h2>
-  <p class="lead">RL post-training without any human-video shaping, on two of the four tasks. Our shaping will be tested on top of these methods, to see whether the same success is reached in fewer environment steps.</p>
+<!-- ============ THE PROBLEM ============ -->
+<section id="problem" class="block">
+  <h2>The problem with demo resets</h2>
+  <p class="lead">The same BC policy, three ways of choosing where episodes start.</p>
   <figure class="card plot">
-    <div class="card-head"><h3>DSRL-NA and OGPO, sparse reward</h3><span class="badge">Rack Mug · Move Pan · 5 seeds</span></div>
-    <img src="media/baselines_sparse.png" alt="Success rate against environment steps (0 to 200k) for DSRL-NA and OGPO on Rack Mug and Move Pan, 5 seeds each. Both reach about 0.8 to 0.9 success by 200k steps." loading="lazy">
-    <figcaption>Success rate over 200k environment steps; lines are the mean and shading the spread over 5 seeds.</figcaption>
+    <img src="media/reset_problem.png" alt="Three schematic panels. Default reset: every episode starts at home. Uniform demo reset bank: starts spread evenly over approach, grasp, carry and near-goal states on the demonstration path, which lies away from the policy's own rollouts. On-policy reset bank: starts taken from the policy's own rollouts, clustered around the region where some rollouts fail.">
   </figure>
 </section>
 
+<!-- ============ RESULTS ============ -->
+<section id="results" class="block">
+  <h2>Results so far</h2>
+  <p class="lead">Four simulated tasks (Rack Mug, Move Pan, Stack, Drill to Point), sparse reward. Success rate over 200k environment steps, from 20 evaluation rollouts that start at home.</p>
+
+  <figure class="card plot">
+    <div class="card-head"><h3>Baseline: default reset</h3><span class="badge">OGPO vs DSRL-NA · 5 seeds</span></div>
+    <img src="media/default_reset_ogpo_dsrl.png" alt="Success rate against environment steps for DSRL-NA and OGPO with the default home reset on four tasks. Both reach about 0.8 to 0.9 on Rack Mug and Move Pan, stay near zero on Stack, and reach about 0.5 to 0.6 on Drill to Point." loading="lazy">
+    <figcaption>Both methods improve on Rack Mug, Move Pan and Drill to Point; Stack stays near zero.</figcaption>
+  </figure>
+
+  <figure class="card plot">
+    <div class="card-head"><h3>Uniform demo reset bank vs default reset</h3><span class="badge">5 phases, 0.2 each</span></div>
+    <img src="media/uniform_bank_vs_default.png" alt="Default home reset (solid) against a uniform five-phase BC-demo reset bank (dashed) for OGPO and DSRL-NA on four tasks. The demo bank ends lower on Rack Mug, Move Pan and Drill to Point, and slightly higher for OGPO on Stack." loading="lazy">
+    <figcaption>The uniform demo bank (dashed) ends below the default reset (solid) on three of four tasks, and only edges ahead for OGPO on Stack.</figcaption>
+  </figure>
+
+  <figure class="card plot">
+    <div class="card-head"><h3>One demo phase at a time</h3><span class="badge">OGPO · home + one phase, 50/50</span></div>
+    <img src="media/phase_ablation_ogpo.png" alt="OGPO with half of episodes starting at home and half from one demonstration phase (approach, grasp, carry or near goal), against the default reset, on four tasks. No single phase beats the default reset except slightly on Stack." loading="lazy">
+    <figcaption>No single phase beats the default reset, except slightly on Stack; on Drill to Point every phase hurts.</figcaption>
+  </figure>
+</section>
+
+<!-- ============ NEXT ============ -->
+<section id="next" class="block">
+  <h2>Next</h2>
+  <p class="lead">Build reset banks from the policy's own rollouts, weighted toward states where it is unsure, and test curricula over them, on top of OGPO and DSRL-NA.</p>
+</section>
+
 </main>
-<footer class="foot">Shaping RL Post-Training from Human Videos · Johns Hopkins University · work in progress, updated as results come in.</footer>
-<script src="app.js"></script>
+<footer class="foot">How to Build Resets for Post-Training RL Policies? · Johns Hopkins University · work in progress, updated as results come in.</footer>
 </body>
 </html>
