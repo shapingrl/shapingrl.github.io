@@ -3,79 +3,393 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>How to Build Resets for Post-Training RL Policies?</title>
-<meta name="description" content="Uniform demo reset banks do not speed up RL post-training of BC policies. Which reset banks and curricula do?">
+<title>R3P2: Rethinking Resets for Robot Policy Post-Training</title>
+<meta name="description" content="Reset banks that speed up RL from scratch do not speed up RL post-training of behavior-cloned policies. Results on nine simulated tasks, a first-order account of why (objective mismatch, the wrong bank), and the fixes we are testing.">
 <meta name="theme-color" content="#ffffff">
-<meta property="og:title" content="How to Build Resets for Post-Training RL Policies?">
-<meta property="og:description" content="Uniform demo reset banks do not speed up RL post-training of BC policies. Which reset banks and curricula do?">
-<meta property="og:image" content="media/reset_problem.png">
+<meta property="og:title" content="R3P2: Rethinking Resets for Robot Policy Post-Training">
+<meta property="og:description" content="Reset banks that help RL from scratch do not help RL post-training. Why, and what we are trying instead.">
+<meta property="og:image" content="media/teaser_og.jpg">
 <meta name="twitter:card" content="summary_large_image">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/katex.min.css">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
 <main>
 
-<!-- ============ HEADER ============ -->
+<!-- ================= HEADER ================= -->
 <header class="head">
-  <p class="wip">Work in progress</p>
-  <h1>How to Build Resets<span class="h1sub">for Post-Training RL Policies?</span></h1>
-  <p class="authors">
-    <a href="https://g0kul6.github.io/" target="_blank" rel="noopener">Gokul Kannan Thiruvenkadam</a>
-  </p>
+  <p class="wip">Work in progress · updated December 2026</p>
+  <h1><span class="acr">R3P2</span> Rethinking Resets for Robot Policy Post-Training<span class="h1sub">Reset banks that speed up RL from scratch can slow down RL post-training of a pretrained policy.</span></h1>
+  <p class="authors"><a href="https://g0kul6.github.io/" target="_blank" rel="noopener">Gokul Kannan Thiruvenkadam</a></p>
   <p class="affil">Johns Hopkins University</p>
+  <nav class="toc" aria-label="Sections">
+    <a href="#results" style="--c:var(--blue)">Results</a>
+    <a href="#why" style="--c:var(--verm)">Why: the math</a>
+    <a href="#wrong-bank" style="--c:var(--orange)">The wrong bank</a>
+    <a href="#trying" style="--c:var(--green)">What we are trying</a>
+  </nav>
 </header>
 
-<!-- ============ THE QUESTION ============ -->
-<section id="question" class="block">
-  <div class="tldr">
-    <p><b>The question.</b> RL post-training starts from a policy that already works some of the time, such as a behavior-cloned (BC) policy. A common trick to speed up RL is to start episodes from states taken from demonstrations, for example sampled uniformly across the phases of the task, as in OmniReset. In our post-training setup this has not helped: with a uniform demo reset bank, the policy usually learns no faster than with the default reset, and often ends lower. So we ask what kind of reset bank, and what kind of curriculum over it, actually speeds up post-training.</p>
-    <p><b>Our hypothesis.</b> Demo states are not the states the BC policy visits on its own. Resetting there makes RL spend its rollouts relearning behavior around those states, often in parts of the task the policy already handles. Post-training should instead practise where the policy is still unsure, around the states where it currently succeeds or fails. That points to a reset bank built from the policy's own (on-policy) rollouts. The exception so far is Stack: the policy rarely gets far on its own there, so the task is hard to explore, and demo resets help a little.</p>
+<!-- ================= TEASER ================= -->
+<figure class="teaser">
+  <img src="media/teaser.webp" width="2400" height="1486" alt="Pipeline overview. Task pool: six parallel-gripper tasks (Drill, Leg, Mug, Pan, Peg, Stack) and three Allegro-hand tasks (Drill, Fruit, Pick). Reset construction: states sampled along the path from home to goal in five phases (reach, approach, grasp, carry, at goal). Reset bank: one row of saved states per phase. Sampling, uniform or SGS, picks start states s0. RL post-training: a loop between the simulation, started from s0, and the pre-trained policy (BC, pi0, pi0.5), trained with DSRL or OGPO.">
+  <figcaption><b>Resets for RL post-training.</b> We build a reset bank from states along the path from home to goal, sample start states from it (uniformly or with SGS), and post-train a pretrained policy with RL (DSRL-NA or OGPO). Every policy is evaluated from the home distribution. <a href="media/teaser.pdf">PDF</a></figcaption>
+</figure>
+
+<!-- ================= TL;DR ================= -->
+<section class="tldr" aria-label="Summary">
+  <div style="--c:var(--blue);--bg-c:var(--blue-bg)">
+    <h3>What we see</h3>
+    <p>Starting RL episodes from a reset bank, whether built from <b>demonstrations</b> or <b>OmniReset-style</b> interaction modes, and with or without <b>SGS</b> sampling, does not post-train a BC policy faster than plain home resets. On most tasks it ends lower.</p>
+  </div>
+  <div style="--c:var(--verm);--bg-c:#FBF0E9">
+    <h3>Why we think so</h3>
+    <p><b>Objective mismatch:</b> we train on the reset objective but evaluate from home, and a reset update only beats a home update if the two gradients are strongly aligned. <b>The wrong bank:</b> feasible states are not necessarily states the pretrained policy can use, or states it actually reaches.</p>
+  </div>
+  <div style="--c:var(--green);--bg-c:var(--green-bg)">
+    <h3>What we are trying</h3>
+    <p>Reset banks built from the <b>policy's own rollouts</b> (so the bank matches where it actually goes), states just before its <b>failures</b>, and <b>skill chaining</b> with per-phase post-conditions. Next: the real robot.</p>
   </div>
 </section>
 
-<!-- ============ THE PROBLEM ============ -->
-<section id="problem" class="block">
-  <h2>The problem with demo resets</h2>
-  <p class="lead">The same BC policy, three ways of choosing where episodes start.</p>
-  <figure class="card plot">
-    <img src="media/reset_problem.png" alt="Three schematic panels. Default reset: every episode starts at home. Uniform demo reset bank: starts spread evenly over approach, grasp, carry and near-goal states on the demonstration path, which lies away from the policy's own rollouts. On-policy reset bank: starts taken from the policy's own rollouts, clustered around the region where some rollouts fail.">
-  </figure>
-</section>
-
-<!-- ============ RESULTS ============ -->
+<!-- ================= RESULTS ================= -->
 <section id="results" class="block">
-  <h2>Results so far</h2>
-  <p class="lead">Four simulated tasks (Rack Mug, Move Pan, Stack, Drill to Point), sparse reward. Success rate over 200k environment steps, from 20 evaluation rollouts that start at home.</p>
+  <h2><span class="kicker">01 · Results</span>Resets do not speed up post-training</h2>
+  <p class="lead">Nine simulated tasks on two embodiments: a parallel gripper (Drill to Point, Leg Twist, Rack Mug, Move Pan, Peg Insertion, Stack) and an Allegro hand (Drill to Point, Place Fruit, Pick). Single-task BC flow policies, sparse reward, 200k environment steps. Success rate from home: mean ± 95% CI over 5 seeds (a few late points rest on 3–4 seeds). Dashed line: the BC policy before post-training.</p>
 
-  <figure class="card plot">
-    <div class="card-head"><h3>Baseline: default reset</h3><span class="badge">OGPO vs DSRL-NA · 5 seeds</span></div>
-    <img src="media/default_reset_ogpo_dsrl.png" alt="Success rate against environment steps for DSRL-NA and OGPO with the default home reset on four tasks. Both reach about 0.8 to 0.9 on Rack Mug and Move Pan, stay near zero on Stack, and reach about 0.5 to 0.6 on Drill to Point." loading="lazy">
-    <figcaption>Both methods improve on Rack Mug, Move Pan and Drill to Point; Stack stays near zero.</figcaption>
+  <figure class="card plot" style="--c:var(--blue)">
+    <div class="card-head"><h3>Parallel gripper · six tasks</h3><span class="badge" style="--c:var(--blue)">(a) OGPO · (b) DSRL-NA</span></div>
+    <img src="media/results_six.png" width="2400" height="1319" loading="lazy" alt="Success rate against environment steps for six parallel-gripper tasks (Rack Mug, Move Pan, Stack, Drill to Point, Peg Insertion, Leg Twist), with OGPO in the top row and DSRL-NA in the bottom row. Four reset schemes: home, demo bank, Omni bank, Omni bank plus SGS. Home ends highest on most tasks; Stack stays near zero for all.">
+    <figcaption>Home (navy), demo bank (rose), Omni bank (sand), Omni bank + SGS (green).</figcaption>
   </figure>
 
-  <figure class="card plot">
-    <div class="card-head"><h3>Uniform demo reset bank vs default reset</h3><span class="badge">5 phases, 0.2 each</span></div>
-    <img src="media/uniform_bank_vs_default.png" alt="Default home reset (solid) against a uniform five-phase BC-demo reset bank (dashed) for OGPO and DSRL-NA on four tasks. The demo bank ends lower on Rack Mug, Move Pan and Drill to Point, and slightly higher for OGPO on Stack." loading="lazy">
-    <figcaption>The uniform demo bank (dashed) ends below the default reset (solid) on three of four tasks, and only edges ahead for OGPO on Stack.</figcaption>
-  </figure>
+  <div class="results-grid">
+    <figure class="card plot" style="--c:var(--verm)">
+      <div class="card-head"><h3>Allegro hand · two tasks</h3><span class="badge" style="--c:var(--verm)">OGPO</span></div>
+      <img src="media/results_allegro.png" width="1400" height="964" loading="lazy" alt="Success rate against environment steps on the Allegro hand for Drill to Point and Place Fruit with OGPO. Home and Omni bank plus SGS end close on Drill to Point; home and demo bank end close on Place Fruit.">
+      <figcaption>Same reset schemes on a 16-DoF hand. The banks come closer here, but none clearly beats home.</figcaption>
+    </figure>
+    <ul class="takeaways">
+      <li style="--c:var(--blue)"><b>Home ends highest on 5 of 6 tasks with OGPO</b> and on 4 of 6 with DSRL-NA, where Leg Twist is a tie with the demo bank.</li>
+      <li style="--c:var(--blue)"><b>The gaps can be large.</b> With OGPO on Drill to Point, home reaches <span class="num">0.57</span> while every bank stays at or below <span class="num">0.17</span>; on Move Pan it is <span class="num">0.76</span> against at most <span class="num">0.58</span>.</li>
+      <li style="--c:var(--orange)"><b>Stack is the exception.</b> Every method stays below <span class="num">0.1</span>, and the demo bank is marginally ahead. The policy rarely gets far on its own here, which is the scratch-RL regime where resets are meant to help.</li>
+      <li style="--c:var(--verm)"><b>Allegro hand:</b> Omni bank + SGS reaches <span class="num">0.62</span> against <span class="num">0.65</span> for home on Drill to Point, and the demo bank <span class="num">0.38</span> against <span class="num">0.37</span> on Place Fruit.</li>
+      <li style="--c:var(--ink)">These are observations at a 200k budget, not significance tests or an asymptotic ranking.</li>
+    </ul>
+  </div>
+</section>
 
-  <figure class="card plot">
-    <div class="card-head"><h3>One demo phase at a time</h3><span class="badge">OGPO · home + one phase, 50/50</span></div>
-    <img src="media/phase_ablation_ogpo.png" alt="OGPO with half of episodes starting at home and half from one demonstration phase (approach, grasp, carry or near goal), against the default reset, on four tasks. No single phase beats the default reset except slightly on Stack." loading="lazy">
-    <figcaption>No single phase beats the default reset, except slightly on Stack; on Drill to Point every phase hurts.</figcaption>
+<!-- ================= WHY ================= -->
+<section id="why" class="block">
+  <h2><span class="kicker">02 · Why</span>More reward is not the same as more useful learning</h2>
+  <div class="prose">
+    <p class="lead">In RL from scratch, resets near the goal unlock reward a random policy would almost never see. In post-training, reward is already reachable from home, and what is left to learn is concentrated in a few skills. A reset distribution can then produce many more successes while teaching the policy less about the task it is evaluated on.</p>
+    <p><b>Setup.</b> Let \(\rho_H\) be the home distribution the policy is deployed and evaluated from, and \(\rho_R\) a uniform distribution over the auxiliary states in a reset bank. Training episodes start from the mixture</p>
+    <div class="eq">\[\mu_\alpha \;=\; \alpha\,\rho_H \;+\; (1-\alpha)\,\rho_R .\]</div>
+    <p>Home-only training is \(\alpha = 1\). Uniform sampling over a bank that contains home and \(N_R\) other entries gives \(\alpha = N_H/(N_H+N_R)\). SGS changes how often each bank state is picked, not which states exist. Evaluation always stays at home.</p>
+  </div>
+
+  <!-- Mechanism I -->
+  <div class="mechhead" style="--c:var(--ink)"><span class="tag">Mechanism I</span><h3>A two-skill counterexample</h3></div>
+  <div class="mech">
+    <div class="prose">
+      <p>Take a task with two skills, grasp then place. The BC policy already places almost perfectly but struggles to grasp: \(p_1 = 0.2\), \(p_2 = 0.99\). A failure ends the episode, and the auxiliary reset puts the object in hand, exactly the state reached after a successful grasp. With a terminal binary reward,</p>
+      <div class="eq">\[J_H = p_1 p_2 = 0.198, \qquad J_{\mu} = \tfrac12\,(p_1 p_2 + p_2) = 0.594 .\]</div>
+      <div class="tbl"><table>
+        <thead><tr><th>Per episode</th><th>Home only</th><th>Uniform resets</th></tr></thead>
+        <tbody>
+          <tr><td>Grasp attempts</td><td>1</td><td class="hl">0.5</td></tr>
+          <tr><td>Placement attempts</td><td>0.2</td><td>0.6</td></tr>
+          <tr><td>Successful episodes</td><td>19.8%</td><td class="good">59.4%</td></tr>
+        </tbody>
+      </table></div>
+      <div class="callout" style="--c:var(--ink)">The reset distribution gives <b>three times as many successes</b>, but half of its episodes skip the actual bottleneck. Most of the extra experience practises placement, which the BC policy already knows.</div>
+    </div>
+    <figure class="diagram">
+      <svg viewBox="0 0 520 250" role="img" aria-labelledby="t2s">
+        <title id="t2s">Home leads to a grasping stage with 20 percent success, then a placement stage with 99 percent success, then the goal. An auxiliary reset enters directly at the placement stage, skipping grasping.</title>
+        <defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M1 1L9 5L1 9" fill="none" stroke="#161513" stroke-width="1.6"/></marker>
+        <marker id="ahv" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M1 1L9 5L1 9" fill="none" stroke="#D55E00" stroke-width="1.6"/></marker></defs>
+        <g font-family="DejaVu Sans Mono,Menlo,monospace" font-size="14" fill="#161513">
+          <circle cx="36" cy="90" r="22" fill="#fff" stroke="#161513" stroke-width="2"/><text x="36" y="95" text-anchor="middle" font-weight="700" font-size="12">home</text>
+          <rect x="96" y="58" width="150" height="64" rx="8" fill="#EDF3F7" stroke="#0072B2" stroke-width="2"/>
+          <text x="171" y="85" text-anchor="middle" font-weight="700">Grasp</text><text x="171" y="106" text-anchor="middle" fill="#0072B2">p₁ = 0.20</text>
+          <rect x="286" y="58" width="150" height="64" rx="8" fill="#EDF5F1" stroke="#009E73" stroke-width="2"/>
+          <text x="361" y="85" text-anchor="middle" font-weight="700">Place</text><text x="361" y="106" text-anchor="middle" fill="#009E73">p₂ = 0.99</text>
+          <circle cx="484" cy="90" r="22" fill="#161513"/><text x="484" y="95" text-anchor="middle" fill="#fff" font-weight="700" font-size="12">goal</text>
+          <path d="M58 90H92" stroke="#161513" stroke-width="2" marker-end="url(#ah)"/>
+          <path d="M246 90H282" stroke="#161513" stroke-width="2" marker-end="url(#ah)"/>
+          <path d="M436 90H460" stroke="#161513" stroke-width="2" marker-end="url(#ah)"/>
+          <path d="M266 200C266 168 290 150 312 126" stroke="#D55E00" stroke-width="2.2" fill="none" marker-end="url(#ahv)"/>
+          <rect x="196" y="200" width="140" height="34" rx="6" fill="#FBF0E9" stroke="#D55E00" stroke-width="1.6"/>
+          <text x="266" y="222" text-anchor="middle" fill="#D55E00" font-size="13">auxiliary reset</text>
+          <text x="171" y="46" text-anchor="middle" font-size="12" fill="#4f4b45">the bottleneck</text>
+          <text x="361" y="46" text-anchor="middle" font-size="12" fill="#4f4b45">already learned</text>
+        </g>
+      </svg>
+      <figcaption>Half of the reset episodes start after the grasp, so they never practise the skill that limits success from home.</figcaption>
+    </figure>
+  </div>
+
+  <!-- Mechanism II: objective mismatch -->
+  <div id="mismatch" class="mechhead" style="--c:var(--verm)"><span class="tag">Mechanism II</span><h3>Objective mismatch</h3><span class="main-mark">main</span></div>
+  <div class="mech">
+    <div class="prose">
+      <p>We train on one objective and evaluate on another. For an idealized REINFORCE or actor-critic update, define the home and auxiliary objectives and their gradients</p>
+      <div class="eq">\[J_H(\theta) = \mathbb{E}_{s\sim\rho_H} V^{\pi_\theta}(s), \qquad J_R(\theta) = \mathbb{E}_{s\sim\rho_R} V^{\pi_\theta}(s),\]
+      \[g_H = \nabla_\theta J_H,\quad g_R = \nabla_\theta J_R,\quad g_\mu = \alpha\, g_H + (1-\alpha)\, g_R .\]</div>
+      <p>After a small ascent step \(\theta^+ = \theta + \eta\, g_\mu\), a first-order Taylor expansion gives the change in what we actually measure:</p>
+      <div class="eq">\[J_H(\theta^+) - J_H(\theta) \;\approx\; \eta\,\Big[\,\alpha\,\lVert g_H\rVert^2 \;+\; (1-\alpha)\; g_H^{\top} g_R \Big].\]</div>
+      <p>Home-only training gives \(\eta\,\lVert g_H\rVert^2\). So for \(\alpha &lt; 1\), the reset update helps locally, compared with home-only at the same idealized step size, only if</p>
+      <div class="eq">\[g_H^{\top} g_R \;&gt;\; \lVert g_H \rVert^2 .\]</div>
+      <div class="callout" style="--c:var(--verm);--c-bg:#FBF0E9"><b>Positive alignment is not enough.</b> If the gradients are unrelated (\(g_H^\top g_R = 0\)) and \(\alpha = 0.25\), each update improves home performance by only a quarter of a home-only update. If \(g_H^\top g_R\) is negative enough, a reset update makes the policy worse from home.</div>
+    </div>
+    <div>
+      <figure class="diagram">
+        <svg viewBox="0 0 540 190" role="img" aria-labelledby="tal">
+          <title id="tal">Three cases of gradient alignment. Aligned: g_R points nearly the same way as g_H. Unrelated: g_R is perpendicular to g_H. Conflicting: g_R points against g_H.</title>
+          <defs>
+            <marker id="mb" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L10 5L0 10z" fill="#0072B2"/></marker>
+            <marker id="mv" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L10 5L0 10z" fill="#D55E00"/></marker>
+          </defs>
+          <g font-family="DejaVu Sans Mono,Menlo,monospace" font-size="13">
+            <g transform="translate(20,0)">
+              <path d="M30 140L140 140" stroke="#0072B2" stroke-width="3" marker-end="url(#mb)"/><text x="146" y="144" fill="#0072B2">g_H</text>
+              <path d="M30 140L130 88" stroke="#D55E00" stroke-width="3" marker-end="url(#mv)"/><text x="134" y="86" fill="#D55E00">g_R</text>
+              <circle cx="30" cy="140" r="3.5" fill="#161513"/><text x="80" y="176" text-anchor="middle" fill="#161513" font-weight="700">aligned</text>
+            </g>
+            <g transform="translate(200,0)">
+              <path d="M30 140L140 140" stroke="#0072B2" stroke-width="3" marker-end="url(#mb)"/><text x="146" y="144" fill="#0072B2">g_H</text>
+              <path d="M30 140L30 40" stroke="#D55E00" stroke-width="3" marker-end="url(#mv)"/><text x="38" y="44" fill="#D55E00">g_R</text>
+              <path d="M30 128H42V140" fill="none" stroke="#86817a" stroke-width="1.2"/>
+              <circle cx="30" cy="140" r="3.5" fill="#161513"/><text x="80" y="176" text-anchor="middle" fill="#161513" font-weight="700">unrelated</text>
+            </g>
+            <g transform="translate(360,0)">
+              <path d="M80 140L170 140" stroke="#0072B2" stroke-width="3" marker-end="url(#mb)"/><text x="132" y="128" fill="#0072B2">g_H</text>
+              <path d="M80 140L8 98" stroke="#D55E00" stroke-width="3" marker-end="url(#mv)"/><text x="4" y="88" fill="#D55E00">g_R</text>
+              <circle cx="80" cy="140" r="3.5" fill="#161513"/><text x="90" y="176" text-anchor="middle" fill="#161513" font-weight="700">conflicting</text>
+            </g>
+          </g>
+        </svg>
+        <figcaption>Only the first case can help, and only if \(g_R\) also has a larger component along \(g_H\) than \(g_H\) itself.</figcaption>
+      </figure>
+
+      <div class="widget" id="alignWidget">
+        <h4>Try it: home improvement per update</h4>
+        <div class="wrow"><label for="alpha">home share \(\alpha\)</label><input id="alpha" type="range" min="0" max="1" step="0.05" value="0.25"><output id="alphaOut">0.25</output></div>
+        <div class="wrow"><label for="ratio">alignment \(\tfrac{g_H^\top g_R}{\lVert g_H\rVert^2}\)</label><input id="ratio" type="range" min="-1" max="2" step="0.05" value="0"><output id="ratioOut">0.00</output></div>
+        <div class="seg" role="group" aria-label="Presets">
+          <button type="button" data-r="1.5" aria-pressed="false">strongly aligned</button>
+          <button type="button" data-r="0.6" aria-pressed="false">aligned</button>
+          <button type="button" data-r="0" aria-pressed="true">unrelated</button>
+          <button type="button" data-r="-0.6" aria-pressed="false">conflicting</button>
+        </div>
+        <div class="bars">
+          <div class="bar" style="--c:var(--blue)"><span>home only</span><span class="track"><span class="zero"></span><span class="fill" id="fillH"></span></span><output>1.00</output></div>
+          <div class="bar" style="--c:var(--verm)"><span>reset mixture</span><span class="track"><span class="zero"></span><span class="fill" id="fillM"></span></span><output id="mixOut">0.25</output></div>
+        </div>
+        <p class="wnote" id="verdict">The mixture improves home success at 0.25× the rate of home-only training.</p>
+      </div>
+    </div>
+  </div>
+
+  <h3 style="margin:18px 0 10px">Do shorter episodes rescue sample efficiency?</h3>
+  <div class="mech flip">
+    <div class="prose">
+      <p>Resets also make episodes shorter, so maybe they win per environment step. Go back to the two-skill task, parameterize \(p_i = \sigma(\theta_i)\) so \(\partial p_i/\partial\theta_i = p_i(1-p_i)\), and let each skill cost one step, with failure ending the episode. Then</p>
+      <div class="eq">\[g_H = (0.1584,\ 0.00198), \qquad g_\mu = (0.0792,\ 0.00594).\]</div>
+      <p>As a local proxy for how much each collected step improves home performance, use</p>
+      <div class="eq">\[\mathcal{E}(\mu) = \frac{g_H^{\top} g_\mu}{\mathbb{E}_\mu[L]}, \qquad L = \text{episode length}.\]</div>
+    </div>
+    <div>
+      <div class="tbl"><table>
+        <thead><tr><th>Quantity</th><th>Home</th><th>Uniform reset</th></tr></thead>
+        <tbody>
+          <tr><td>Expected episode length</td><td>1.2</td><td>1.1</td></tr>
+          <tr><td>Successful episodes per step</td><td>0.165</td><td>0.540</td></tr>
+          <tr><td>Reward rate relative to home</td><td>1.00</td><td class="good">3.27</td></tr>
+          <tr><td>Home-learning efficiency relative to home</td><td>1.00</td><td class="hl">0.546</td></tr>
+        </tbody>
+      </table></div>
+      <div class="callout" style="--c:var(--verm);--c-bg:#FBF0E9">Resets give <b>3.3× more reward per step</b>, yet the local home-learning proxy is <b>about 45% lower</b>. More successful rollouts do not necessarily mean more sample-efficient post-training.</div>
+      <p class="small">Assumes one expected episode-gradient per collected episode and a common step size. This is not a convergence theorem, nor an exact model of OGPO or DSRL-NA, which add critics, replay, Adam, clipping and fixed-step batches.</p>
+    </div>
+  </div>
+
+  <!-- Mechanism III: wrong bank -->
+  <div id="wrong-bank" class="mechhead" style="--c:var(--orange)"><span class="tag" style="color:#161513">Mechanism III</span><h3>The reset bank may be the wrong bank</h3><span class="main-mark">main</span></div>
+  <div class="mech">
+    <div class="prose">
+      <p><b>OmniReset: feasible is not the same as policy-compatible.</b> OmniReset covers the main interaction modes of manipulation (reaching, near the object, grasped, near the goal) to speed up exploration from scratch. A configuration that is physically feasible, and solvable by <i>some</i> policy, can still be unfamiliar to a pretrained flow policy, or need actions it rarely produces. Learning those configurations is then an extra problem, not a shortcut to better behavior from home.</p>
+      <p><b>Demo resets: the opposite problem, redundancy.</b> A bank built from the BC training demonstrations is full of familiar, nominal states. The failures that matter often happen after the policy drifts off those trajectories. This is not inevitable: demo suffixes can still contain weak skills, especially for a poor BC policy.</p>
+    </div>
+    <figure class="diagram">
+      <svg viewBox="0 0 520 320" role="img" aria-labelledby="tsets">
+        <title id="tsets">Nested regions. The largest is physically feasible states, inside it task-solvable states. A smaller BC-compatible region overlaps part of the solvable states. Blue dots for demonstration states sit inside the BC-compatible region. Orange dots for generated resets are spread across the solvable region, many outside the BC-compatible region.</title>
+        <g font-family="DejaVu Sans Mono,Menlo,monospace" font-size="13">
+          <rect x="8" y="8" width="504" height="304" rx="22" fill="#F3F3F3" stroke="#86817a" stroke-width="1.4"/>
+          <text x="26" y="34" fill="#4f4b45">physically feasible</text>
+          <ellipse cx="270" cy="178" rx="226" ry="118" fill="#F7F4EB" stroke="#E69F00" stroke-width="1.6"/>
+          <text x="270" y="86" text-anchor="middle" fill="#8a6100">task-solvable states</text>
+          <ellipse cx="200" cy="200" rx="104" ry="64" fill="#EDF3F7" stroke="#0072B2" stroke-width="2"/>
+          <text x="200" y="250" text-anchor="middle" fill="#0072B2" font-weight="700">BC-compatible</text>
+          <g fill="#0072B2"><circle cx="160" cy="192" r="5"/><circle cx="182" cy="204" r="5"/><circle cx="204" cy="186" r="5"/><circle cx="226" cy="200" r="5"/><circle cx="248" cy="190" r="5"/><circle cx="194" cy="220" r="5"/><circle cx="236" cy="218" r="5"/><circle cx="170" cy="172" r="5"/></g>
+          <g fill="#E69F00" stroke="#161513" stroke-width=".8"><circle cx="372" cy="140" r="5.5"/><circle cx="420" cy="190" r="5.5"/><circle cx="340" cy="232" r="5.5"/><circle cx="396" cy="246" r="5.5"/><circle cx="318" cy="120" r="5.5"/><circle cx="130" cy="140" r="5.5"/><circle cx="452" cy="150" r="5.5"/><circle cx="300" cy="262" r="5.5"/><circle cx="216" cy="168" r="5.5"/><circle cx="352" cy="182" r="5.5"/><circle cx="280" cy="140" r="5.5"/></g>
+          <circle cx="330" cy="30" r="5" fill="#0072B2"/><text x="342" y="34" fill="#161513">demo states</text>
+          <circle cx="446" cy="30" r="5.5" fill="#E69F00" stroke="#161513" stroke-width=".8"/><text x="458" y="34" fill="#161513">Omni</text>
+        </g>
+      </svg>
+      <figcaption>Conceptual only. Demo states sit inside the region the BC policy handles; generated resets spread over everything solvable. The real sets and their overlap have to be measured, not assumed.</figcaption>
+    </figure>
+  </div>
+
+  <div class="viewer" id="bankViewer">
+    <div class="card-head"><h3>See the two banks</h3><span class="badge" style="--c:var(--orange)">3 random states per row</span></div>
+    <div class="pillrow">
+      <div class="pillgroup"><span class="lab">gripper</span><div class="pills" role="tablist" aria-label="Parallel-gripper tasks">
+        <button role="tab" data-k="pg_drill" aria-selected="true">Drill</button><button role="tab" data-k="pg_leg" aria-selected="false">Leg</button><button role="tab" data-k="pg_mug" aria-selected="false">Mug</button><button role="tab" data-k="pg_pan" aria-selected="false">Pan</button><button role="tab" data-k="pg_peg" aria-selected="false">Peg</button><button role="tab" data-k="pg_stack" aria-selected="false">Stack</button>
+      </div></div>
+      <div class="pillgroup"><span class="lab">Allegro</span><div class="pills" role="tablist" aria-label="Allegro-hand tasks">
+        <button role="tab" data-k="allegro_drill" aria-selected="false">Drill</button><button role="tab" data-k="allegro_fruit" aria-selected="false">Fruit</button><button role="tab" data-k="allegro_pick" aria-selected="false">Pick</button>
+      </div></div>
+    </div>
+    <div class="banks">
+      <div class="bank" style="--c:var(--blue)">
+        <h4><i></i>Demo bank <span>states from BC demonstrations, by phase</span></h4>
+        <div class="bankgrid"><div class="rowlabs" id="labDemo"></div><img id="imgDemo" src="media/banks/pg_drill_demo.webp" width="900" height="750" alt="Demo reset bank for the selected task: rows of saved states from the demonstrations at the approach, grasp, carry and near-goal phases."></div>
+      </div>
+      <div class="bank" style="--c:var(--orange)">
+        <h4><i></i>Omni bank <span>OmniReset-style interaction modes</span></h4>
+        <div class="bankgrid"><div class="rowlabs" id="labOmni"></div><img id="imgOmni" src="media/banks/pg_drill_omni.webp" width="900" height="750" alt="OmniReset-style reset bank for the selected task: rows of generated states for reaching, near object, grasped and near goal."></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="mech">
+    <div class="prose">
+      <p><b>Why SGS cannot necessarily fix this.</b> Learnability samplers favour states with intermediate success. For a target of 0.5, a simple SFL/SGS-like score is \(w(s) = p(s)\,(1-p(s))\). A rare, unusual grasp at \(p = 0.5\) scores \(0.25\); a common, fixable grasping failure at \(p = 0.2\) scores only \(0.16\), yet the second may matter much more for success from home.</p>
+      <div class="callout" style="--c:var(--orange);--c-bg:var(--sand-bg)">SGS uses a tunable success-guided kernel, not exactly this score, and outcome variance is not proof of controllable learning progress. Above all, <b>a sampler cannot pick a relevant failure state that is not in its bank.</b></div>
+    </div>
+    <div class="tbl"><table>
+      <thead><tr><th>Bank built from</th><th style="text-align:left">Possible post-training limitation</th></tr></thead>
+      <tbody>
+        <tr><td>Home</td><td style="text-align:left;white-space:normal">Rare failure and recovery states come up infrequently.</td></tr>
+        <tr><td>Demo</td><td style="text-align:left;white-space:normal">Redundant nominal states; the bottleneck is bypassed.</td></tr>
+        <tr><td>Omni</td><td style="text-align:left;white-space:normal">Unfamiliar or deployment-irrelevant configurations.</td></tr>
+        <tr><td>Omni + SGS</td><td style="text-align:left;white-space:normal">Learnable states may still be deployment-irrelevant.</td></tr>
+        <tr><td>BC failures</td><td style="text-align:left;white-space:normal">More targeted, but failures may be unrecoverable or go stale.</td></tr>
+      </tbody>
+    </table></div>
+  </div>
+</section>
+
+<!-- ================= TRYING ================= -->
+<section id="trying" class="block">
+  <h2><span class="kicker">03 · Next</span>What we are trying</h2>
+  <p class="lead">If resets help only when the bank matches the states the policy actually reaches, and the update stays aligned with home, the bank should come from the policy itself.</p>
+  <div class="solutions">
+    <article class="sol" style="--c:var(--green)">
+      <p class="status">Direction A</p>
+      <h3>Policy-aligned resets</h3>
+      <p>Write \(q_\theta^{\text{on}}\) for the distribution over an intermediate stage (e.g. all grasp states) that the policy's own home rollouts arrive at, and \(g_{\text{on}}\) for the gradient of success from those states. For a bank \(q\) with \(G = \sup_s \lVert\nabla V_\theta(s)\rVert\),</p>
+      <div class="eq">\[g_{\text{on}}^{\top} g_q \;\ge\; \lVert g_{\text{on}}\rVert\big(\lVert g_{\text{on}}\rVert - G\,\lVert q - q_\theta^{\text{on}}\rVert_1\big).\]</div>
+      <p>The downstream term is guaranteed non-negative when the mismatch is small. A static bank does not track \(q_\theta^{\text{on}}\) as \(\theta\) changes, so we build reset states online from current-policy rollouts. This removes the mismatch, though not interference between skills.</p>
+    </article>
+    <article class="sol" style="--c:var(--blue)">
+      <p class="status">Direction B</p>
+      <h3>Policy-aware failure resets</h3>
+      <p>Build the bank from rollouts of the pretrained policy, keeping states just before its failures, so every reset lies where the previous phase actually hands over. During training, sample the phase with the lowest estimated success and keep most episodes at home.</p>
+      <p>We compare against demo and Omni banks of matched size and home share, and against a bank of random BC-rollout states, to separate policy alignment from failure selection.</p>
+    </article>
+    <article class="sol" style="--c:var(--verm)">
+      <p class="status">Diagnostic</p>
+      <h3>Skill chaining</h3>
+      <p>Treat each phase as a skill and measure its post-condition: the states in which it ends when starting from home. Then measure success from the bank's states, which act as the next skill's pre-condition.</p>
+      <p>Our prediction: training from the bank improves success from bank states, while their overlap with the post-conditions of earlier phases stays small, so per-phase success from home stalls or degrades. That would point to the bank, not post-training, as the problem.</p>
+    </article>
+  </div>
+
+  <figure class="card plot realworld" style="--c:var(--ink)">
+    <div class="card-head"><h3>Real robot</h3><span class="badge">DSRL · EXPO</span></div>
+    <img src="media/realworld.jpg" width="2000" height="954" loading="lazy" alt="Real-world setup: a robot arm at a tabletop workspace with cups and a tray, and two tasks, Stack Cups and Pour.">
+    <figcaption>Next, we will post-train policies on a real robot on Stack Cups and Pour with DSRL and EXPO.</figcaption>
   </figure>
 </section>
 
-<!-- ============ NEXT ============ -->
-<section id="next" class="block">
-  <h2>Next</h2>
-  <p class="lead">Build reset banks from the policy's own rollouts, weighted toward states where it is unsure, and test curricula over them, on top of OGPO and DSRL-NA.</p>
+
+<!-- ================= REFERENCES ================= -->
+<section id="refs" class="block">
+  <h2>References</h2>
+  <ol class="refs">
+    <li>Yin et al. (2026). OmniReset. <a href="https://arxiv.org/abs/2603.15789" target="_blank" rel="noopener">arXiv:2603.15789</a></li>
+    <li>Rutherford et al. (2024). Sampling for Learnability (SFL). <a href="https://arxiv.org/abs/2408.15099" target="_blank" rel="noopener">arXiv:2408.15099</a></li>
+    <li>Zhang et al. (2026). SGS. <a href="https://arxiv.org/abs/2610.12465" target="_blank" rel="noopener">arXiv:2610.12465</a></li>
+    <li>Patil et al. (2026). OGPO. ICML, PMLR 306.</li>
+    <li>Wagenmaker et al. (2025). DSRL: steering diffusion policies with latent-space RL. CoRL, PMLR 305.</li>
+  </ol>
+  <p class="small">The toy calculations are exact under their stated assumptions. The mechanisms are hypotheses we are testing, not established diagnoses of OGPO or DSRL-NA.</p>
 </section>
 
 </main>
-<footer class="foot">How to Build Resets for Post-Training RL Policies? · Johns Hopkins University · work in progress, updated as results come in.</footer>
+<footer class="foot">R3P2: Rethinking Resets for Robot Policy Post-Training · Johns Hopkins University · work in progress, updated as results come in.</footer>
+
+<script defer src="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/katex.min.js"></script>
+<script defer src="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/contrib/auto-render.min.js"></script>
+<script>
+document.addEventListener('DOMContentLoaded', () => {
+  // math
+  const tryMath = () => window.renderMathInElement
+    ? renderMathInElement(document.body, {delimiters:[{left:'\\[',right:'\\]',display:true},{left:'\\(',right:'\\)',display:false}], throwOnError:false})
+    : setTimeout(tryMath, 50);
+  tryMath();
+
+  // alignment widget
+  const a = document.getElementById('alpha'), r = document.getElementById('ratio');
+  const aO = document.getElementById('alphaOut'), rO = document.getElementById('ratioOut');
+  const fillH = document.getElementById('fillH'), fillM = document.getElementById('fillM');
+  const mixO = document.getElementById('mixOut'), verdict = document.getElementById('verdict');
+  const presets = [...document.querySelectorAll('#alignWidget .seg button')];
+  const span = 2;  // bar shows -2..+2
+  const setFill = (el, v) => { const c = Math.max(-span, Math.min(span, v)) / span * 50;
+    el.style.left = (c >= 0 ? 50 : 50 + c) + '%'; el.style.width = Math.abs(c) + '%'; };
+  function update() {
+    const al = +a.value, ra = +r.value, m = al + (1 - al) * ra;
+    aO.textContent = al.toFixed(2); rO.textContent = ra.toFixed(2); mixO.textContent = m.toFixed(2);
+    setFill(fillH, 1); setFill(fillM, m);
+    presets.forEach(b => b.setAttribute('aria-pressed', Math.abs(+b.dataset.r - ra) < 1e-9));
+    verdict.textContent = m > 1 ? `The mixture beats home-only: ${m.toFixed(2)}× per update. This needs alignment above 1.`
+      : m >= 0 ? `The mixture improves home success at ${m.toFixed(2)}× the rate of home-only training.`
+      : `The mixture makes the policy worse from home (${m.toFixed(2)}× a home-only update).`;
+  }
+  a.addEventListener('input', update); r.addEventListener('input', update);
+  presets.forEach(b => b.addEventListener('click', () => { r.value = b.dataset.r; update(); }));
+  update();
+
+  // reset-bank viewer
+  const rows = {
+    demo: ['approach', 'grasp', 'carry', 'near goal'],
+    omni: ['reaching', 'near object', 'grasped', 'near goal'],
+    omniA: ['reaching', 'near object', 'grasped', 'carry', 'near goal']
+  };
+  const tabs = [...document.querySelectorAll('#bankViewer [role=tab]')];
+  const imgD = document.getElementById('imgDemo'), imgO = document.getElementById('imgOmni');
+  const labD = document.getElementById('labDemo'), labO = document.getElementById('labOmni');
+  const fillLabs = (el, names) => { el.innerHTML = names.map(n => `<div>${n}</div>`).join('');
+    el.style.gridTemplateRows = `repeat(${names.length}, 1fr)`; };
+  function show(k) {
+    tabs.forEach(t => t.setAttribute('aria-selected', t.dataset.k === k));
+    const allegro = k.startsWith('allegro');
+    imgD.src = `media/banks/${k}_demo.webp`; imgO.src = `media/banks/${k}_omni.webp`;
+    imgO.height = allegro ? 938 : 750;
+    fillLabs(labD, rows.demo); fillLabs(labO, allegro ? rows.omniA : rows.omni);
+  }
+  tabs.forEach(t => t.addEventListener('click', () => show(t.dataset.k)));
+  show('pg_drill');
+
+});
+</script>
 </body>
 </html>
