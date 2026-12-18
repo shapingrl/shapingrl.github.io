@@ -80,6 +80,18 @@
       <li style="--c:var(--ink)">These are observations at a 200k budget, not significance tests or an asymptotic ranking.</li>
     </ul>
   </div>
+
+  <figure class="card plot" style="--c:var(--blue)">
+    <div class="card-head"><h3>Robomimic · on-policy and off-policy</h3><span class="badge" style="--c:var(--blue)">(a) DPPO · (b) OGPO</span></div>
+    <img src="media/results_robomimic.png" width="2150" height="717" loading="lazy" alt="Success rate against environment steps on robomimic Square and Tool Hang, with DPPO up to 4 and 8 million steps and OGPO up to 2 million steps, for home, demo bank, Omni bank and Omni bank plus SGS resets. Home ends highest in all four panels.">
+    <figcaption>With both on-policy DPPO and off-policy OGPO, home resets end highest on Square and Tool Hang (DPPO <span class="num">0.94</span> / <span class="num">0.96</span>, OGPO <span class="num">0.77</span> / <span class="num">0.54</span>) and no reset bank overtakes them. Finished runs only; Tool Hang OGPO Omni bank and Omni bank + SGS rest on 3 and 2 seeds.</figcaption>
+  </figure>
+
+  <figure class="card plot" style="--c:var(--blue)">
+    <div class="card-head"><h3>Longer OGPO runs · three gripper tasks</h3><span class="badge" style="--c:var(--blue)">OGPO · 1M steps</span></div>
+    <img src="media/results_ogpo_1m.png" width="2150" height="651" loading="lazy" alt="Success rate against environment steps up to one million for Drill to Point, Leg Twist and Peg Insertion with OGPO and four reset schemes. Home ends highest on all three tasks.">
+    <figcaption>Training five times longer does not let the banks catch up: at 1M steps home still leads on Drill to Point (<span class="num">0.91</span> vs at most <span class="num">0.67</span>) and Leg Twist (<span class="num">0.47</span> vs <span class="num">0.28</span>), and is nearly tied on Peg Insertion (<span class="num">0.48</span> vs <span class="num">0.46</span>).</figcaption>
+  </figure>
 </section>
 
 <!-- ================= WHY ================= -->
